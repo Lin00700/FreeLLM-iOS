@@ -57,8 +57,8 @@ struct ChatView: View {
             .navigationTitle(channel?.title ?? "试聊")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if isModal {
-                    ToolbarItem(placement: .navigationBarLeading) {
+                ToolbarItemGroup(placement: .navigationBarLeading) {
+                    if isModal {
                         Button("关闭") { dismiss() }
                             .foregroundColor(Ink.inkSoft)
                     }
