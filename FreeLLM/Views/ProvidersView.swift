@@ -5,11 +5,11 @@ struct ProvidersView: View {
     @EnvironmentObject private var keys: KeychainStore
 
     private var anonymous: [ProviderInfo] {
-        directory.doc.providers.filter { $0.hasAPI && $0.auth == "none" }
+        directory.doc.providers.filter { $0.hasAPI && ($0.auth == "none" || $0.auth == "optional") }
     }
 
     private var keyed: [ProviderInfo] {
-        directory.doc.providers.filter { $0.hasAPI && $0.auth != "none" }
+        directory.doc.providers.filter { $0.hasAPI && $0.auth == "required" }
     }
 
     private var webOnly: [ProviderInfo] {
@@ -124,6 +124,8 @@ struct ProviderRow: View {
             InkTag(text: "网页", tint: Ink.inkFaint)
         } else if provider.auth == "none" {
             InkTag(text: "免密钥", tint: Ink.moss)
+        } else if provider.auth == "optional" && !hasKey {
+            InkTag(text: "可匿名", tint: Ink.moss)
         } else if hasKey {
             InkTag(text: "已保存", tint: Ink.moss)
         } else {

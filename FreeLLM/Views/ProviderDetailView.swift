@@ -113,6 +113,12 @@ struct ProviderDetailView: View {
                         .font(.system(size: 12))
                         .foregroundColor(Ink.inkSoft)
                 } else {
+                    if provider.auth == "optional" {
+                        Text("可以不填 Key，直接用匿名公共通道；填了自己的 Key 会有更高额度。")
+                            .font(.system(size: 11))
+                            .foregroundColor(Ink.inkSoft)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     HStack(spacing: 8) {
                         SecureField("粘贴 API Key", text: $keyInput)
                             .font(Ink.mono(12))
