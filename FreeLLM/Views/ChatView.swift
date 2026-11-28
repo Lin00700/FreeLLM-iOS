@@ -20,6 +20,7 @@ struct ChatMessage: Identifiable {
 struct ChatView: View {
     var initialChannel: ChatChannel?
     var isModal: Bool = false
+    var initialImageMode: Bool = false
 
     @EnvironmentObject private var directory: DirectoryStore
     @EnvironmentObject private var keys: KeychainStore
@@ -36,10 +37,12 @@ struct ChatView: View {
     @State private var toast: String?
     @State private var scrollTick = 0
 
-    init(initialChannel: ChatChannel? = nil, isModal: Bool = false) {
+    init(initialChannel: ChatChannel? = nil, isModal: Bool = false, initialImageMode: Bool = false) {
         self.initialChannel = initialChannel
         self.isModal = isModal
+        self.initialImageMode = initialImageMode
         _channel = State(initialValue: initialChannel)
+        _imageMode = State(initialValue: initialImageMode)
     }
 
     var body: some View {

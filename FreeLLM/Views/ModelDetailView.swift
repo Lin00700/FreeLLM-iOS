@@ -15,6 +15,16 @@ struct ModelDetailView: View {
         return directory.chatModels(of: model.providerSlug).first?.apiModel
     }
 
+    private var imageOnly: Bool {
+        !model.isChatCapable && model.types.contains("image")
+    }
+
+    private var canOpenChat: Bool {
+        guard let provider = provider, provider.supportsChat else { return false }
+        if imageOnly { return provider.supportsImage && provider.slug == "pollinations" }
+        return chatModelID != nil
+    }
+
     var body: some View {
         ZStack {
             PaperBackground()
@@ -39,7 +49,7 @@ struct ModelDetailView: View {
             SafariView(url: item.url).ignoresSafeArea()
         }
         .sheet(item: $chatChannel) { channel in
-            ChatView(initialChannel: channel, isModal: true)
+            ChatView(initialChannel: channel, isModal: true, initialImageMode: imageOnly)
         }
         .overlay(alignment: .bottom) {
             if let toast = toast {
@@ -218,13 +228,13 @@ struct ModelDetailView: View {
     @ViewBuilder
     private var actionBar: some View {
         VStack(spacing: 10) {
-            if let provider = provider, provider.supportsChat, let modelID = chatModelID {
+            if let provider = provider, canOpenChat, let modelID = chatModelID {
                 Button {
                     chatChannel = ChatChannel(provider: provider, apiModel: modelID, modelName: model.name)
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "bubble.left.and.text.bubble.right")
-                        Text("用它试聊")
+                        Image(systemName: imageOnly ? "photo" : "bubble.left.and.text.bubble.right")
+                        Text(imageOnly ? "用它生图" : "用它试聊")
                     }
                 }
                 .buttonStyle(InkPrimaryButtonStyle())
