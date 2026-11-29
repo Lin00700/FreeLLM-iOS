@@ -139,7 +139,9 @@ struct ChatView: View {
         }
         .onAppear {
             if channel == nil {
-                channel = channelSections.first?.channels.first
+                let sections = channelSections
+                channel = sections.first(where: { $0.title == "免密钥直连" })?.channels.first
+                    ?? sections.first?.channels.first
             }
         }
     }
@@ -436,7 +438,7 @@ struct ChatView: View {
                             .background(Circle().fill(Ink.ink.opacity(0.85)))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("停止")
+                    .accessibilityLabel("停止生成")
                 } else {
                     Button {
                         send()

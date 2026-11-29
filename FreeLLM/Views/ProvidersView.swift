@@ -138,7 +138,7 @@ struct ProvidersView: View {
         Task { @MainActor in
             await withTaskGroup(of: (String, ProbeResult).self) { group in
                 for provider in targets {
-                    let key = keys.key(for: provider.slug)
+                    let key = keys.effectiveKey(for: provider)
                     group.addTask {
                         let result = await ConnectionTester.probe(provider: provider, key: key)
                         return (provider.slug, result)
