@@ -538,6 +538,10 @@ struct ChatView: View {
         streamTask?.cancel()
         streamTask = nil
         isStreaming = false
+        // 还没吐出内容的占位气泡直接收掉，别留一个永远转圈的空泡。
+        if let last = messages.last, !last.isUser, last.text.isEmpty, last.image == nil {
+            messages.removeLast()
+        }
     }
 
     private func newChat() {
