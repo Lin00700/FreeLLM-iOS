@@ -96,7 +96,7 @@ struct ChatView: View {
                             Label("复制对话 Markdown", systemImage: "doc.on.doc")
                         }
                         Button {
-                            shareText = markdownText
+                            shareText = ShareText(text: markdownText)
                         } label: {
                             Label("分享为 Markdown", systemImage: "square.and.arrow.up")
                         }
