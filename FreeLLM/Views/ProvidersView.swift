@@ -4,12 +4,34 @@ struct ProvidersView: View {
     @EnvironmentObject private var directory: DirectoryStore
     @EnvironmentObject private var keys: KeychainStore
 
+    @State private var results: [String: ProbeResult] = [:]
+    @State private var testing = false
+
     private var anonymous: [ProviderInfo] {
-        directory.doc.providers.filter { $0.hasAPI && ($0.auth == "none" || $0.auth == "optional") }
+        sorted(directory.doc.providers.filter { $0.hasAPI && ($0.auth == "none" || $0.auth == "optional") })
     }
 
     private var keyed: [ProviderInfo] {
-        directory.doc.providers.filter { $0.hasAPI && $0.auth == "required" }
+        sorted(directory.doc.providers.filter { $0.hasAPI && $0.auth == "required" })
+    }
+
+    private var testable: [ProviderInfo] {
+        directory.doc.providers.filter { $0.hasAPI && (keys.has($0.slug) || $0.auth == "none") }
+    }
+
+    private var okCount: Int { results.values.filter { $0.ok }.count }
+
+    private var fastest: Int? { results.values.filter { $0.ok }.map { $0.latencyMS }.min() }
+
+    private func sorted(_ list: [ProviderInfo]) -> [ProviderInfo] {
+        guard !results.isEmpty else { return list }
+        return list.sorted { left, right in
+            let l = results[left.slug]
+            let r = results[right.slug]
+            if (l?.ok ?? false) != (r?.ok ?? false) { return (l?.ok ?? false) && !(r?.ok ?? false) }
+            if let l = l, let r = r, l.ok, r.ok, l.latencyMS != r.latencyMS { return l.latencyMS < r.latencyMS }
+            return left.nameZh < right.nameZh
+        }
     }
 
     private var webOnly: [ProviderInfo] {
@@ -27,6 +49,8 @@ struct ProvidersView: View {
                             .font(.system(size: 12))
                             .foregroundColor(Ink.inkSoft)
                             .fixedSize(horizontal: false, vertical: true)
+
+                        speedCard
 
                         if !anonymous.isEmpty {
                             section(title: "免密钥直连", note: "不用注册，点开就能用。", providers: anonymous)
@@ -52,6 +76,82 @@ struct ProvidersView: View {
         }
     }
 
+    private var speedCard: some View {
+        InkCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    InkSectionLabel(text: "一键全测")
+                    Spacer()
+                    Button {
+                        runAllTests()
+                    } label: {
+                        HStack(spacing: 5) {
+                            if testing {
+                                ProgressView().scaleEffect(0.6)
+                            } else {
+                                Image(systemName: "bolt.horizontal.circle")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            Text(testing ? "测试中…" : "一键全测")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .foregroundColor(Ink.indigo)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Ink.indigo.opacity(0.10)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(testing || testable.isEmpty)
+                }
+                Text(testable.isEmpty
+                     ? "先到下面各平台详情里保存 Key，或使用免密钥平台，再回来一键测速。"
+                     : "并发测 \(testable.count) 个已配好的平台（GET /models），按可用与延迟排序。")
+                    .font(.system(size: 11))
+                    .foregroundColor(Ink.inkFaint)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !results.isEmpty {
+                    HStack(spacing: 8) {
+                        StatusDot(text: "可用 \(okCount)/\(results.count)", tint: okCount > 0 ? Ink.moss : Ink.cinnabar)
+                        if let fastest = fastest {
+                            Text("最快 \(fastest) ms")
+                                .font(Ink.mono(10.5))
+                                .foregroundColor(Ink.inkFaint)
+                        }
+                        Spacer()
+                        Button("清空") {
+                            withAnimation { results = [:] }
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(Ink.inkFaint)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func runAllTests() {
+        let targets = testable
+        guard !targets.isEmpty else { return }
+        testing = true
+        results = [:]
+        Task { @MainActor in
+            await withTaskGroup(of: (String, ProbeResult).self) { group in
+                for provider in targets {
+                    let key = keys.key(for: provider.slug)
+                    group.addTask {
+                        let result = await ConnectionTester.probe(provider: provider, key: key)
+                        return (provider.slug, result)
+                    }
+                }
+                for await (slug, result) in group {
+                    results[slug] = result
+                }
+            }
+            testing = false
+        }
+    }
+
     private func section(title: String, note: String, providers: [ProviderInfo]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -74,7 +174,7 @@ struct ProvidersView: View {
                     NavigationLink {
                         ProviderDetailView(provider: provider)
                     } label: {
-                        ProviderRow(provider: provider, hasKey: keys.has(provider.slug))
+                        ProviderRow(provider: provider, hasKey: keys.has(provider.slug), probe: results[provider.slug])
                     }
                     .buttonStyle(.plain)
                 }
@@ -86,6 +186,7 @@ struct ProvidersView: View {
 struct ProviderRow: View {
     let provider: ProviderInfo
     let hasKey: Bool
+    var probe: ProbeResult? = nil
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -120,7 +221,13 @@ struct ProviderRow: View {
 
     @ViewBuilder
     private var statusTag: some View {
-        if provider.isWebOnly {
+        if let probe = probe {
+            if probe.ok {
+                InkTag(text: "\(probe.latencyMS) ms", tint: Ink.moss)
+            } else {
+                InkTag(text: "失败", tint: Ink.cinnabar)
+            }
+        } else if provider.isWebOnly {
             InkTag(text: "网页", tint: Ink.inkFaint)
         } else if provider.auth == "none" {
             InkTag(text: "免密钥", tint: Ink.moss)

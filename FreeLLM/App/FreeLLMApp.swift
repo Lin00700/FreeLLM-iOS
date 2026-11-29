@@ -5,6 +5,7 @@ import UIKit
 struct FreeLLMApp: App {
     @StateObject private var directory = DirectoryStore()
     @StateObject private var keys = KeychainStore()
+    @StateObject private var favorites = FavoritesStore()
     @AppStorage("themeMode") private var themeModeRaw = ThemeMode.system.rawValue
 
     init() {
@@ -24,6 +25,7 @@ struct FreeLLMApp: App {
             RootView()
                 .environmentObject(directory)
                 .environmentObject(keys)
+                .environmentObject(favorites)
                 .tint(Ink.cinnabar)
                 .preferredColorScheme((ThemeMode(rawValue: themeModeRaw) ?? .system).colorScheme)
         }

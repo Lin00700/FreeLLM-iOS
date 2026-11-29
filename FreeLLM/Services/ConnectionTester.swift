@@ -10,9 +10,21 @@ struct ProbeResult {
 }
 
 enum ConnectionTester {
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.waitsForConnectivity = false
+        config.timeoutIntervalForRequest = 25
+        config.timeoutIntervalForResource = 40
+        return URLSession(configuration: config)
+    }()
+
     static func probe(provider: ProviderInfo, key: String?) async -> ProbeResult {
-        guard let url = ChatService.modelsURL(for: provider) else {
+        guard provider.hasAPI else {
             return ProbeResult(ok: false, status: -1, latencyMS: 0, modelCount: 0, samples: [], message: "这个平台没有 API 地址")
+        }
+        guard let url = ChatService.modelsURL(for: provider) else {
+            return ProbeResult(ok: false, status: -1, latencyMS: 0, modelCount: 0, samples: [],
+                               message: "Base URL 里还有占位符没填（如 {account_id}），先在平台详情里补上")
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 25
@@ -22,7 +34,7 @@ enum ConnectionTester {
         }
         let start = Date()
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await session.data(for: request)
             let ms = Int(Date().timeIntervalSince(start) * 1000)
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
             if code == 200 {
@@ -41,7 +53,7 @@ enum ConnectionTester {
         } catch {
             let ms = Int(Date().timeIntervalSince(start) * 1000)
             return ProbeResult(ok: false, status: -1, latencyMS: ms, modelCount: 0, samples: [],
-                               message: "连不上：\(error.localizedDescription)")
+                               message: NetworkDiagnostics.friendly(error))
         }
     }
 

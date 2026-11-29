@@ -43,6 +43,8 @@ struct ProviderInfo: Codable, Identifiable, Hashable {
     var supportsImage: Bool
     var keyHint: String
     var noteZh: String
+    /// 来源：nil = 内置原目录；"extended" = 内置扩充；"custom" = 用户自己添加。
+    var origin: String?
 
     var id: String { slug }
     var homepageURL: URL? { URL(string: homepage) }
@@ -53,13 +55,44 @@ struct ProviderInfo: Codable, Identifiable, Hashable {
     var keyOptional: Bool { auth == "optional" }
     var hasAPI: Bool { apiStyle != "none" && !apiBase.isEmpty }
     var isWebOnly: Bool { apiStyle == "none" }
+    var isExtended: Bool { origin == "extended" }
+    var isCustom: Bool { origin == "custom" }
 
     /// 接口说明里显示的对话端点。
     var chatEndpointText: String {
         guard hasAPI else { return "无公开 API" }
-        if apiStyle == "pollinations" { return "\(apiBase)/openai" }
-        return "\(apiBase)/chat/completions"
+        let base = resolvedApiBase
+        if apiStyle == "pollinations" { return "\(base)/openai" }
+        return "\(base)/chat/completions"
     }
+
+    /// Base URL 里的大括号占位符，例如 Cloudflare 的 {account_id}。
+    var basePlaceholders: [String] {
+        guard let regex = try? NSRegularExpression(pattern: #"\{([A-Za-z0-9_]+)\}"#) else { return [] }
+        let ns = apiBase as NSString
+        let matches = regex.matches(in: apiBase, options: [], range: NSRange(location: 0, length: ns.length))
+        var seen: [String] = []
+        for match in matches where match.numberOfRanges >= 2 {
+            let token = ns.substring(with: match.range(at: 1))
+            if !seen.contains(token) { seen.append(token) }
+        }
+        return seen
+    }
+
+    /// 把 {account_id} 之类的占位符换成本机保存的值。
+    var resolvedApiBase: String {
+        var text = apiBase
+        for token in basePlaceholders {
+            let key = "freellm.basevar.\(slug).\(token)"
+            let value = UserDefaults.standard.string(forKey: key) ?? ""
+            if !value.isEmpty {
+                text = text.replacingOccurrences(of: "{\(token)}", with: value)
+            }
+        }
+        return text
+    }
+
+    var isBaseReady: Bool { hasAPI && !resolvedApiBase.contains("{") }
 }
 
 struct FreeModel: Codable, Identifiable, Hashable {
@@ -77,6 +110,11 @@ struct FreeModel: Codable, Identifiable, Hashable {
     var descEn: String
     var apiModel: String?
     var addedAt: String?
+    /// 来源：nil = 内置原目录；"extended" = 内置扩充；"custom" = 用户自己添加。
+    var origin: String?
+
+    var isCustom: Bool { origin == "custom" }
+    var isExtended: Bool { origin == "extended" }
 
     var urlValue: URL? { URL(string: url) }
     var mayTrain: Bool { access.contains("data-training") }

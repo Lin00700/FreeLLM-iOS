@@ -13,6 +13,8 @@ struct ProviderDetailView: View {
     @State private var toast: String?
     @State private var safariItem: IdentifiedURL?
     @State private var chatChannel: ChatChannel?
+    @State private var baseVarInputs: [String: String] = [:]
+    @State private var confirmDelete = false
 
     private var chatModels: [FreeModel] { directory.chatModels(of: provider.slug) }
 
@@ -54,6 +56,17 @@ struct ProviderDetailView: View {
             if customModel.isEmpty, let first = chatModels.first?.apiModel {
                 customModel = first
             }
+            loadBaseVariables()
+        }
+        .confirmationDialog("删除这个自定义平台？", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("删除平台和它的模型", role: .destructive) {
+                directory.deleteCustomProvider(slug: provider.slug)
+                toast = "已删除自定义平台"
+                dismissToastLater()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("只会删掉你添加的这一条，不影响内置目录。")
         }
     }
 
@@ -87,6 +100,28 @@ struct ProviderDetailView: View {
                 }
                 CopyRow(label: "对话端点", value: provider.chatEndpointText) {
                     copy(provider.chatEndpointText, "已复制对话端点")
+                }
+                if !provider.basePlaceholders.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("这个地址要填账号信息才能用：")
+                            .font(.system(size: 11))
+                            .foregroundColor(Ink.inkFaint)
+                        ForEach(provider.basePlaceholders, id: \.self) { token in
+                            HStack(spacing: 8) {
+                                Text("{\(token)}")
+                                    .font(Ink.mono(11))
+                                    .foregroundColor(Ink.indigo)
+                                TextField(placeholderHint(token), text: bindingForBaseVariable(token))
+                                    .font(Ink.mono(11))
+                                    .textInputAutocapitalization(.never)
+                                    .disableAutocorrection(true)
+                                    .inkField()
+                            }
+                        }
+                        Text("只存在本机，不会同步到任何服务器。")
+                            .font(.system(size: 10))
+                            .foregroundColor(Ink.inkFaint)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -313,11 +348,44 @@ struct ProviderDetailView: View {
                         openURL(provider.docs)
                     }
                 }
+                if provider.isCustom {
+                    Divider().overlay(Ink.hairline)
+                    LinkRow(symbol: "trash", title: "删除这个自定义平台", subtitle: "连同它的模型一起移除") {
+                        confirmDelete = true
+                    }
+                }
             }
         }
     }
 
     // MARK: - 动作
+
+    private func placeholderHint(_ token: String) -> String {
+        switch token {
+        case "account_id": return "Cloudflare 账号 ID（32 位十六进制）"
+        default: return "填写 \(token)"
+        }
+    }
+
+    private func bindingForBaseVariable(_ token: String) -> Binding<String> {
+        Binding(
+            get: { baseVarInputs[token] ?? "" },
+            set: { newValue in
+                baseVarInputs[token] = newValue
+                let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                UserDefaults.standard.set(trimmed, forKey: "freellm.basevar.\(provider.slug).\(token)")
+                probe = nil
+            }
+        )
+    }
+
+    private func loadBaseVariables() {
+        var values: [String: String] = [:]
+        for token in provider.basePlaceholders {
+            values[token] = UserDefaults.standard.string(forKey: "freellm.basevar.\(provider.slug).\(token)") ?? ""
+        }
+        baseVarInputs = values
+    }
 
     private func saveKey() {
         let value = keyInput.trimmingCharacters(in: .whitespacesAndNewlines)

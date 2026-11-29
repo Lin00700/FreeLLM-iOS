@@ -7,6 +7,9 @@ struct SettingsView: View {
     @AppStorage("themeMode") private var themeModeRaw = ThemeMode.system.rawValue
     @State private var safariItem: IdentifiedURL?
     @State private var toast: String?
+    @State private var showAdd = false
+    @State private var showImport = false
+    @State private var showManage = false
 
     private var themeBinding: Binding<ThemeMode> {
         Binding(
@@ -25,6 +28,7 @@ struct SettingsView: View {
 
                         appearanceCard
                         dataCard
+                        customCard
                         keyCard
                         aboutCard
                     }
@@ -36,6 +40,15 @@ struct SettingsView: View {
             .navigationBarHidden(true)
             .sheet(item: $safariItem) { item in
                 SafariView(url: item.url).ignoresSafeArea()
+            }
+            .sheet(isPresented: $showAdd) {
+                CustomEntryView { message in showToast(message) }
+            }
+            .sheet(isPresented: $showImport) {
+                CustomImportView { message in showToast(message) }
+            }
+            .sheet(isPresented: $showManage) {
+                CustomManageView()
             }
             .overlay(alignment: .bottom) {
                 if let toast = toast {
@@ -73,7 +86,7 @@ struct SettingsView: View {
                         .font(.system(size: 10.5))
                         .foregroundColor(Ink.inkFaint)
                 }
-                Text("内置的是 2026-11-28 从 hackllm.biz/freellm 抓下来的全量目录；联网同步会拉取最新的 catalog.js 与额度说明，失败时继续用本地这一份。")
+                Text("内置 hackllm.biz/freellm 的全量目录，另加核实过的国内外免费平台。联网同步只更新原目录那部分，扩充条目和你自己添加的条目都会保留。")
                     .font(.system(size: 11.5))
                     .foregroundColor(Ink.inkSoft)
                     .fixedSize(horizontal: false, vertical: true)
@@ -138,6 +151,66 @@ struct SettingsView: View {
         }
     }
 
+    private var customCard: some View {
+        InkCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    InkSectionLabel(text: "自定义 AI")
+                    Spacer()
+                    Text(directory.customCountsText)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Ink.inkFaint)
+                }
+                Text("把清单里看到、但还没收录的免费 AI 加进来：填一条，或粘贴 JSON 一次导入。自定义条目不会被联网同步冲掉。")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Ink.inkSoft)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button {
+                        showAdd = true
+                    } label: {
+                        Text("添加")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(Ink.cinnabar)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Ink.cinnabar.opacity(0.10)))
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        showImport = true
+                    } label: {
+                        Text("批量导入")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(Ink.indigo)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Ink.indigo.opacity(0.10)))
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        showManage = true
+                    } label: {
+                        Text("管理（\(directory.customProviders.count + directory.customModels.count)）")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(Ink.inkSoft)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Ink.ink.opacity(0.06)))
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                }
+                if let error = directory.customError {
+                    Text(error)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Ink.cinnabar)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     private var keyCard: some View {
         InkCard {
             VStack(alignment: .leading, spacing: 8) {
@@ -170,7 +243,7 @@ struct SettingsView: View {
                         .font(Ink.mono(11))
                         .foregroundColor(Ink.inkFaint)
                 }
-                Text("把散落在 18 个平台的免费模型收进一个原生 App：可筛选、可看额度、能直接试聊和测 Key。")
+                Text("把散落在 \(directory.doc.providers.count) 个平台的免费模型收进一个原生 App：可筛选、可看额度、能直接试聊和测 Key。")
                     .font(.system(size: 11.5))
                     .foregroundColor(Ink.inkSoft)
                     .fixedSize(horizontal: false, vertical: true)

@@ -4,6 +4,7 @@ import UIKit
 struct ModelDetailView: View {
     let model: FreeModel
     @EnvironmentObject private var directory: DirectoryStore
+    @EnvironmentObject private var favorites: FavoritesStore
     @State private var safariItem: IdentifiedURL?
     @State private var toast: String?
     @State private var chatChannel: ChatChannel?
@@ -71,6 +72,24 @@ struct ModelDetailView: View {
                         .foregroundColor(Ink.inkFaint)
                 }
                 Spacer(minLength: 10)
+                Button {
+                    favorites.toggle(model.id)
+                    withAnimation {
+                        toast = favorites.contains(model.id) ? "已收藏，目录里会排在最上面" : "已取消收藏"
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                        withAnimation { toast = nil }
+                    }
+                } label: {
+                    Image(systemName: favorites.contains(model.id) ? "star.fill" : "star")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundColor(favorites.contains(model.id) ? Ink.gold : Ink.inkFaint)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(Ink.surface))
+                        .overlay(Circle().stroke(Ink.hairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(favorites.contains(model.id) ? "取消收藏" : "收藏")
                 InkSeal(text: "免", size: 38)
             }
             HStack(spacing: 10) {
@@ -247,6 +266,20 @@ struct ModelDetailView: View {
                         Image(systemName: "safari")
                         Text("在浏览器打开")
                     }
+                }
+                .buttonStyle(InkGhostButtonStyle())
+            }
+            if model.isCustom {
+                Button {
+                    directory.deleteCustomModel(id: model.id)
+                    favorites.remove(model.id)
+                    toast = "已删除这条自定义模型"
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "trash")
+                        Text("删除这条自定义模型")
+                    }
+                    .foregroundColor(Ink.cinnabar)
                 }
                 .buttonStyle(InkGhostButtonStyle())
             }

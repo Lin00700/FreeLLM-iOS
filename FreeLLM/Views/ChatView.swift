@@ -24,6 +24,7 @@ struct ChatView: View {
 
     @EnvironmentObject private var directory: DirectoryStore
     @EnvironmentObject private var keys: KeychainStore
+    @EnvironmentObject private var favorites: FavoritesStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var channel: ChatChannel?
@@ -36,6 +37,10 @@ struct ChatView: View {
     @State private var safariItem: IdentifiedURL?
     @State private var toast: String?
     @State private var scrollTick = 0
+    @State private var showPromptSheet = false
+    @State private var shareText: ShareText?
+    @AppStorage("chatPromptPreset") private var presetRaw = PromptPreset.assistant.rawValue
+    @AppStorage("chatCustomPrompt") private var customPrompt = ""
 
     init(initialChannel: ChatChannel? = nil, isModal: Bool = false, initialImageMode: Bool = false) {
         self.initialChannel = initialChannel
@@ -79,12 +84,34 @@ struct ChatView: View {
                         .accessibilityLabel(imageMode ? "切回文字对话" : "切换生图")
                     }
                     Button {
-                        newChat()
+                        showPromptSheet = true
                     } label: {
-                        Image(systemName: "square.and.pencil")
+                        Image(systemName: "text.badge.checkmark")
                     }
-                    .disabled(messages.isEmpty)
-                    .accessibilityLabel("新对话")
+                    .accessibilityLabel("系统提示词")
+                    Menu {
+                        Button {
+                            copyMarkdown()
+                        } label: {
+                            Label("复制对话 Markdown", systemImage: "doc.on.doc")
+                        }
+                        Button {
+                            shareText = markdownText
+                        } label: {
+                            Label("分享为 Markdown", systemImage: "square.and.arrow.up")
+                        }
+                        .disabled(messages.isEmpty)
+                        Divider()
+                        Button(role: .destructive) {
+                            newChat()
+                        } label: {
+                            Label("清空当前对话", systemImage: "trash")
+                        }
+                        .disabled(messages.isEmpty)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("更多")
                 }
             }
             .sheet(isPresented: $showChannelPicker) {
@@ -97,6 +124,12 @@ struct ChatView: View {
             }
             .sheet(item: $safariItem) { item in
                 SafariView(url: item.url).ignoresSafeArea()
+            }
+            .sheet(isPresented: $showPromptSheet) {
+                PromptPresetSheet(presetRaw: $presetRaw, customPrompt: $customPrompt)
+            }
+            .sheet(item: $shareText) { item in
+                ShareSheetView(items: [item.text])
             }
             .overlay(alignment: .bottom) {
                 if let toast = toast {
@@ -115,25 +148,61 @@ struct ChatView: View {
 
     private var channelSections: [ChannelSection] {
         var sections: [ChannelSection] = []
+        var seen = Set<String>()
+        var favoritesList: [ChatChannel] = []
+        for model in directory.doc.models where favorites.contains(model.id) {
+            guard let provider = directory.provider(slug: model.providerSlug),
+                  provider.hasAPI, provider.supportsChat,
+                  let apiModel = model.apiModel else { continue }
+            let channel = ChatChannel(provider: provider, apiModel: apiModel, modelName: model.name)
+            guard !seen.contains(channel.id) else { continue }
+            seen.insert(channel.id)
+            favoritesList.append(channel)
+        }
+        if !favoritesList.isEmpty {
+            sections.append(ChannelSection(title: "收藏置顶",
+                                           note: "你星标过的模型，直接排在最前面。",
+                                           channels: favoritesList))
+        }
+
         var anonymous: [ChatChannel] = []
         if let pollinations = directory.provider(slug: "pollinations") {
-            anonymous.append(ChatChannel(provider: pollinations, apiModel: "openai", modelName: "匿名文本"))
+            let channel = ChatChannel(provider: pollinations, apiModel: "openai", modelName: "匿名文本")
+            if !seen.contains(channel.id) {
+                seen.insert(channel.id)
+                anonymous.append(channel)
+            }
         }
         if let zen = directory.provider(slug: "opencode") {
-            anonymous.append(ChatChannel(provider: zen, apiModel: "big-pickle", modelName: "Big Pickle"))
+            let channel = ChatChannel(provider: zen, apiModel: "big-pickle", modelName: "Big Pickle")
+            if !seen.contains(channel.id) {
+                seen.insert(channel.id)
+                anonymous.append(channel)
+            }
+        }
+        for provider in directory.doc.providers
+            where provider.hasAPI && provider.supportsChat && provider.auth != "required" && provider.slug != "pollinations" {
+            for model in directory.chatModels(of: provider.slug) {
+                guard let apiModel = model.apiModel else { continue }
+                let channel = ChatChannel(provider: provider, apiModel: apiModel, modelName: model.name)
+                guard !seen.contains(channel.id) else { continue }
+                seen.insert(channel.id)
+                anonymous.append(channel)
+            }
         }
         if !anonymous.isEmpty {
             sections.append(ChannelSection(title: "免密钥直连", note: "不用注册、不用填 Key，直接说话。", channels: anonymous))
         }
 
         var keyed: [ChatChannel] = []
-        for provider in directory.doc.providers {
-            guard provider.hasAPI, provider.supportsChat, provider.slug != "pollinations" else { continue }
+        for provider in directory.doc.providers where provider.hasAPI && provider.supportsChat && provider.slug != "pollinations" {
             guard keys.has(provider.slug) else { continue }
-            let models = directory.chatModels(of: provider.slug)
-            for model in models {
+            for model in directory.chatModels(of: provider.slug) {
                 guard let apiModel = model.apiModel else { continue }
-                keyed.append(ChatChannel(provider: provider, apiModel: apiModel, modelName: model.name))
+                let channel = ChatChannel(provider: provider, apiModel: apiModel, modelName: model.name)
+                guard !seen.contains(channel.id) else { continue }
+                seen.insert(channel.id)
+                keyed.append(channel)
             }
         }
         if !keyed.isEmpty {
@@ -148,7 +217,7 @@ struct ChatView: View {
     }
 
     private var webChatProviders: [ProviderInfo] {
-        ["duckai", "arena", "zai", "bai", "freeai"].compactMap { directory.provider(slug: $0) }
+        directory.doc.providers.filter { $0.isWebOnly && $0.homepageURL != nil }
     }
 
     // MARK: - 对话区
@@ -234,6 +303,21 @@ struct ChatView: View {
                 }
                 .padding(.top, 4)
             }
+            Button {
+                showPromptSheet = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "text.badge.checkmark")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("提示词：\(currentPreset.title)")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .foregroundColor(Ink.indigo)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(Ink.indigo.opacity(0.10)))
+            }
+            .buttonStyle(.plain)
             Text("免费接口有限速，回答可能慢一点；别在这里输入密码、证件号等隐私信息。")
                 .font(.system(size: 10.5))
                 .foregroundColor(Ink.inkFaint)
@@ -272,8 +356,38 @@ struct ChatView: View {
                         .foregroundColor(message.isUser ? Color(red: 0.98, green: 0.95, blue: 0.90) : Ink.ink)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
+                        .contextMenu {
+                            Button {
+                                UIPasteboard.general.string = message.text
+                                showToast("已复制这条回复")
+                            } label: {
+                                Label("复制这条回复", systemImage: "doc.on.doc")
+                            }
+                        }
                 } else if message.image == nil {
                     ProgressView().scaleEffect(0.8)
+                }
+                if !message.isUser && !message.text.isEmpty && !isStreaming {
+                    HStack(spacing: 12) {
+                        Button {
+                            UIPasteboard.general.string = message.text
+                            showToast("已复制这条回复")
+                        } label: {
+                            Label("复制", systemImage: "doc.on.doc")
+                        }
+                        .buttonStyle(.plain)
+                        if message.isError {
+                            Button {
+                                showChannelPicker = true
+                            } label: {
+                                Label("切换可用通道", systemImage: "arrow.triangle.swap")
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(message.isError ? Ink.cinnabar : Ink.inkFaint)
+                    .padding(.top, 2)
                 }
             }
             .padding(.horizontal, 13)
@@ -432,13 +546,43 @@ struct ChatView: View {
 
     private func buildTurns() -> [ChatTurn] {
         var turns: [ChatTurn] = [
-            ChatTurn(role: "system", content: "你是简洁可靠的中文助手，默认用简体中文回答；不确定的事情直说。")
+            ChatTurn(role: "system", content: currentPreset.prompt(custom: customPrompt))
         ]
         let history = messages.filter { !$0.isError && !$0.text.isEmpty && $0.image == nil }.suffix(12)
         for message in history {
             turns.append(ChatTurn(role: message.isUser ? "user" : "assistant", content: message.text))
         }
         return turns
+    }
+
+    private var currentPreset: PromptPreset {
+        PromptPreset(rawValue: presetRaw) ?? .assistant
+    }
+
+    private var markdownText: String {
+        let title = channel?.title ?? "免费LLM 对话"
+        var lines: [String] = ["# \(title)", ""]
+        for message in messages where !message.text.isEmpty {
+            let who = message.isUser ? "我" : (channel?.modelName ?? "助手")
+            lines.append("**\(who)**")
+            lines.append("")
+            lines.append(message.text)
+            lines.append("")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func copyMarkdown() {
+        guard !messages.isEmpty else { return }
+        UIPasteboard.general.string = markdownText
+        showToast("已复制对话 Markdown")
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation { toast = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            withAnimation { toast = nil }
+        }
     }
 
     private func saveToPhotos(_ image: UIImage) {
@@ -455,4 +599,150 @@ struct ChannelSection: Identifiable {
     let note: String
     let channels: [ChatChannel]
     var id: String { title }
+}
+
+
+struct ShareText: Identifiable {
+    let text: String
+    var id: String { text }
+}
+
+struct ShareSheetView: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+enum PromptPreset: String, CaseIterable, Identifiable {
+    case assistant
+    case translate
+    case coder
+    case concise
+    case custom
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .assistant: return "默认助手"
+        case .translate: return "中英互译"
+        case .coder: return "代码专家"
+        case .concise: return "精简总结"
+        case .custom: return "自定义"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .assistant: return "bubble.left.and.text.bubble.right"
+        case .translate: return "character.book.closed"
+        case .coder: return "chevron.left.forwardslash.chevron.right"
+        case .concise: return "text.alignleft"
+        case .custom: return "square.and.pencil"
+        }
+    }
+
+    func prompt(custom: String) -> String {
+        switch self {
+        case .assistant:
+            return "你是简洁可靠的中文助手，默认用简体中文回答；不确定的事情直说。"
+        case .translate:
+            return "你是中英互译助手。用户发中文就译成自然英文，发英文就译成简体中文；只给译文，除非用户要求解释。"
+        case .coder:
+            return "你是资深软件工程师。先给可运行的代码，再给必要说明；默认用简体中文，代码注释适量，指出潜在坑。"
+        case .concise:
+            return "你是精简总结助手。用简体中文分点回答，先给结论，尽量控制在 120 字以内，除非用户要求展开。"
+        case .custom:
+            let trimmed = custom.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "你是简洁可靠的中文助手，默认用简体中文回答。" : trimmed
+        }
+    }
+}
+
+struct PromptPresetSheet: View {
+    @Binding var presetRaw: String
+    @Binding var customPrompt: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                PaperBackground()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("提示词决定助手的说话方式，不会上传到别处，只随每次请求发给当前通道。")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(Ink.inkSoft)
+                            .fixedSize(horizontal: false, vertical: true)
+                        ForEach(PromptPreset.allCases) { preset in
+                            Button {
+                                presetRaw = preset.rawValue
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: preset.symbol)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundColor(Ink.indigo)
+                                        .frame(width: 28, height: 28)
+                                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Ink.indigo.opacity(0.10)))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(preset.title)
+                                            .font(.system(size: 14, weight: .medium))
+                                            .foregroundColor(Ink.ink)
+                                        if preset != .custom {
+                                            Text(preset.prompt(custom: ""))
+                                                .font(.system(size: 10.5))
+                                                .foregroundColor(Ink.inkFaint)
+                                                .lineLimit(2)
+                                                .multilineTextAlignment(.leading)
+                                        }
+                                    }
+                                    Spacer(minLength: 4)
+                                    if presetRaw == preset.rawValue {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundColor(Ink.cinnabar)
+                                    }
+                                }
+                                .padding(12)
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ink.surface))
+                                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(presetRaw == preset.rawValue ? Ink.cinnabar.opacity(0.35) : Ink.hairline, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if presetRaw == PromptPreset.custom.rawValue {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("自定义提示词")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(Ink.inkFaint)
+                                TextEditor(text: $customPrompt)
+                                    .font(.system(size: 13))
+                                    .foregroundColor(Ink.ink)
+                                    .scrollContentBackground(.hidden)
+                                    .frame(minHeight: 130)
+                                    .padding(8)
+                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ink.surface))
+                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Ink.hairline, lineWidth: 1))
+                            }
+                        }
+                        Button {
+                            dismiss()
+                        } label: {
+                            Text("完成")
+                        }
+                        .buttonStyle(InkPrimaryButtonStyle())
+                        .padding(.top, 4)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 12)
+                    .padding(.bottom, 30)
+                }
+            }
+            .navigationTitle("系统提示词")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
 }

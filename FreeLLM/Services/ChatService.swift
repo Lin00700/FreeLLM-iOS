@@ -20,6 +20,8 @@ struct ChatChannel: Identifiable, Hashable {
 
 enum ChatServiceError: LocalizedError {
     case badURL
+    case incompleteBase(String)
+    case network(String)
     case http(Int, String)
     case emptyReply
     case badImage
@@ -28,6 +30,10 @@ enum ChatServiceError: LocalizedError {
         switch self {
         case .badURL:
             return "接口地址无效，请检查「密钥」页里的 Base URL。"
+        case .incompleteBase(let slug):
+            return "这个平台的 Base URL 还缺账号信息。到「密钥」页打开 \(slug) 的详情，把占位符填完整再试。"
+        case .network(let message):
+            return message
         case .http(_, let message):
             return message
         case .emptyReply:
@@ -45,16 +51,17 @@ final class ChatService {
 
     private init() {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 90
-        config.timeoutIntervalForResource = 180
-        config.waitsForConnectivity = true
+        config.timeoutIntervalForRequest = 25
+        config.timeoutIntervalForResource = 60
+        config.waitsForConnectivity = false
         session = URLSession(configuration: config)
     }
 
     // MARK: - 地址
 
     static func chatURL(for provider: ProviderInfo) -> URL? {
-        let base = provider.apiBase.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard provider.isBaseReady else { return nil }
+        let base = provider.resolvedApiBase.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         if provider.apiStyle == "pollinations" {
             return URL(string: base + "/openai")
         }
@@ -62,7 +69,8 @@ final class ChatService {
     }
 
     static func modelsURL(for provider: ProviderInfo) -> URL? {
-        let base = provider.apiBase.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard provider.isBaseReady else { return nil }
+        let base = provider.resolvedApiBase.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         return URL(string: base + "/models")
     }
 
@@ -90,7 +98,12 @@ final class ChatService {
         apiKey: String?,
         emit: @escaping (String) -> Void
     ) async throws {
-        guard let url = Self.chatURL(for: channel.provider) else { throw ChatServiceError.badURL }
+        guard let url = Self.chatURL(for: channel.provider) else {
+            if !channel.provider.apiBase.isEmpty && !channel.provider.isBaseReady {
+                throw ChatServiceError.incompleteBase(channel.provider.nameZh)
+            }
+            throw ChatServiceError.badURL
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -107,7 +120,14 @@ final class ChatService {
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (bytes, response) = try await session.bytes(for: request)
+        let streamed: (URLSession.AsyncBytes, URLResponse)
+        do {
+            streamed = try await session.bytes(for: request)
+        } catch {
+            throw ChatServiceError.network(NetworkDiagnostics.friendly(error))
+        }
+        let bytes = streamed.0
+        let response = streamed.1
         guard let http = response as? HTTPURLResponse else {
             throw ChatServiceError.http(-1, "没有收到服务器响应。")
         }
@@ -144,7 +164,12 @@ final class ChatService {
     }
 
     private func runNonStream(channel: ChatChannel, turns: [ChatTurn], apiKey: String?) async throws -> String {
-        guard let url = Self.chatURL(for: channel.provider) else { throw ChatServiceError.badURL }
+        guard let url = Self.chatURL(for: channel.provider) else {
+            if !channel.provider.apiBase.isEmpty && !channel.provider.isBaseReady {
+                throw ChatServiceError.incompleteBase(channel.provider.nameZh)
+            }
+            throw ChatServiceError.badURL
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -159,7 +184,14 @@ final class ChatService {
             "temperature": 0.7
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await session.data(for: request)
+        let loaded: (Data, URLResponse)
+        do {
+            loaded = try await session.data(for: request)
+        } catch {
+            throw ChatServiceError.network(NetworkDiagnostics.friendly(error))
+        }
+        let data = loaded.0
+        let response = loaded.1
         guard let http = response as? HTTPURLResponse else { throw ChatServiceError.emptyReply }
         guard http.statusCode == 200 else {
             throw ChatServiceError.http(http.statusCode, Self.friendlyError(code: http.statusCode, data: data, provider: channel.provider, retryAfter: http.value(forHTTPHeaderField: "Retry-After")))
@@ -183,8 +215,15 @@ final class ChatService {
             throw ChatServiceError.badURL
         }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 120
-        let (data, response) = try await session.data(for: request)
+        request.timeoutInterval = 60
+        let loaded: (Data, URLResponse)
+        do {
+            loaded = try await session.data(for: request)
+        } catch {
+            throw ChatServiceError.network(NetworkDiagnostics.friendly(error))
+        }
+        let data = loaded.0
+        let response = loaded.1
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
             throw ChatServiceError.http(code, Self.friendlyError(code: code, data: data, provider: provider, retryAfter: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")))
